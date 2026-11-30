@@ -24,7 +24,7 @@
     --shadow-md: 0 4px 12px rgba(0,0,0,0.10);
     --radius: 8px;
     --radius-sm: 6px;
-    --sidebar-w: 260px;
+    --sidebar-w: 220px;
   }
 
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -3401,6 +3401,7 @@ function getState(accountId) {
       lossSelectedMap: {},         // 调仓左栏（赎回端）勾选状态 { productCode: boolean }
       subSelectedMap: {},          // 调仓右栏（申购端）勾选状态 { productCode: boolean }
       lossRedeemAmt: {},           // 调仓左栏赎回金额 { productCode: amount }
+      batchRedeemPercentage: 100,  // 左侧批量赎回比例（仅作用于已勾选产品）
       profitAllocationMap: {},     // 收益分配模式：各产品分得的收益金额（用户输入）
       subAmountMap: {},            // 系统生成的申购金额；收益分配模式下=分配占比×本次赎回总规模
       fundSourceMap: {},           // 调仓右栏资金来源 { productCode: 来源专户id }，有效申购行必选
@@ -3502,7 +3503,7 @@ function getState(accountId) {
 const ADJUST_DRAFT_STORAGE_KEY = 'adjust_draft_v1';
 const ADJUST_DRAFT_FIELDS = [
   'subMode', 'bpData', 'feeRateN', 'bpLoss', 'totalLoss', 'totalProfit', 'bpBaseSource',
-  'lossAdjData', 'lossSelectedMap', 'subSelectedMap', 'lossRedeemAmt', 'profitAllocationMap',
+  'lossAdjData', 'lossSelectedMap', 'subSelectedMap', 'lossRedeemAmt', 'batchRedeemPercentage', 'profitAllocationMap',
   'subAmountMap', 'fundSourceMap', 'fundSourceAllocationMap', 'redSearchKw', 'subExtraProducts', 'bpGrowth', 'accountSize'
 ];
 function cloneAdjustValue(value) {
@@ -4248,19 +4249,26 @@ function renderContent(acc, st) {
         <!-- ===== 左栏：赎回端 ===== -->
         <div class="loss-left-panel">
           <div class="loss-panel-header">
-            <span>赎回端 — 从 <strong style="color:#6D28D9;">${acc.name}</strong> 赎回 · 逐产品输入</span>
+            <span>赎回端 — 从 <strong style="color:#6D28D9;">${acc.name}</strong> 赎回</span>
             <span style="font-size:11px;font-weight:600;color:#6D28D9;background:rgba(109,40,217,.1);padding:2px 8px;border-radius:4px;white-space:nowrap;">已选 <strong>${lossSelCount}</strong> / ${lossTotalCount} 只</span>
           </div>
           <!-- 左栏产品搜索：持仓产品多时快速定位（按代码/名称过滤） -->
-          <div style="padding:5px 12px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#FAF7FD;">
+          <div style="padding:5px 10px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;flex-wrap:nowrap;background:#FAF7FD;">
             <span style="font-size:11px;color:#6D28D9;font-weight:600;">查找理财产品：</span>
             <div style="position:relative;">
               <input type="text" id="redSearchInput" value="${redRaw.replace(/"/g, '&quot;')}" placeholder="产品代码/名称..."
-                style="width:200px;padding:4px 8px;font-size:11px;border:1px solid #C4B5FD;border-radius:4px;box-sizing:border-box;background:#fff;"
+                style="width:155px;padding:4px 7px;font-size:11px;border:1px solid #C4B5FD;border-radius:4px;box-sizing:border-box;background:#fff;"
                 oncompositionstart="window.__redSearchComposing=true" oncompositionend="window.__redSearchComposing=false;onRedSearchInput(this.value, event)" oninput="onRedSearchInput(this.value, event)" onkeydown="if(event.key==='Enter') onRedSearchCommit()">
             </div>
             <button class="btn" onclick="onRedSearchCommit()" style="font-size:10px;padding:3px 8px;background:#6D28D9;color:#fff;border:1px solid #6D28D9;border-radius:3px;cursor:pointer;font-weight:600;">搜索</button>
-            <span id="redSearchHint" style="font-size:10px;color:var(--text-muted);margin-left:auto;">${redKw ? (redHitCount === 0 ? `无匹配 · 保留 ${redKeptCount} 只已填金额行` : `已过滤 · 显示 <strong style="color:#6D28D9;">${leftVisible.length}</strong> / ${acc.holdings.length} 只${redKeptCount > 0 ? `（含 ${redKeptCount} 只已填金额）` : ''}`) : ''}</span>
+            <span id="redSearchHint" style="flex:1;font-size:10px;color:var(--text-muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${redKw ? (redHitCount === 0 ? `无匹配 · 保留 ${redKeptCount} 只已填金额行` : `已过滤 · 显示 <strong style="color:#6D28D9;">${leftVisible.length}</strong> / ${acc.holdings.length} 只${redKeptCount > 0 ? `（含 ${redKeptCount} 只已填金额）` : ''}`) : ''}</span>
+            <span style="font-size:11px;color:#6D28D9;font-weight:600;margin-left:4px;">赎回比例</span>
+            <input type="text" inputmode="decimal" id="batchRedeemPercentage" value="${st.batchRedeemPercentage ?? 100}" placeholder="100" ${disabled}
+              oninput="onBatchRedeemPercentageInput(this)" onfocus="this.select()" style="width:46px;padding:3px 5px;text-align:center;font-size:11px;border:1px solid #C4B5FD;border-radius:4px;background:#fff;color:#6D28D9;font-weight:700;">
+            <span style="font-size:11px;color:#6D28D9;">%</span>
+            <button class="btn btn-outline" onclick="applyBatchRedeemPercentage()" ${disabled}
+              title="按填写比例批量计算所有已勾选产品的赎回金额。"
+              style="font-size:11px;padding:3px 9px;border-color:#C4B5FD;color:#6D28D9;background:#fff;">应用</button>
           </div>
           <div class="loss-panel-body">
             <table>
@@ -5107,6 +5115,40 @@ function onSubAmountChange(code, value) {
   if (!st.profitAllocationMap) st.profitAllocationMap = {};
   st.profitAllocationMap[code] = profitWanToYuan(money.amount);
   recalcCurrent();
+}
+
+function onBatchRedeemPercentageInput(input) {
+  if (!input) return;
+  input.value = normalizeMoneyInputValue(input.value);
+}
+
+function calcRedeemByPercentage(size, percentage) {
+  const base = Number(size) || 0;
+  const pct = Number(percentage) || 0;
+  return Math.round(base * pct) / 100;
+}
+
+// 左侧批量按比例赎回：仅覆盖已勾选产品，未勾选产品保持原金额。
+function applyBatchRedeemPercentage() {
+  if (isAdjustHistoryMode()) { showToast('历史日期为只读，不支持批量赎回'); return; }
+  const acc = getAccount(currentAccountId);
+  const st = getState(currentAccountId);
+  if (!acc || !st) return;
+  if (st.status === 'done') { showToast('该专户已同步，请先撤销同步后再调整'); return; }
+  const input = document.getElementById('batchRedeemPercentage');
+  const raw = input ? String(input.value || '').replace(/[%％\s]/g, '') : '';
+  const percentage = Number(raw);
+  if (!raw || !Number.isFinite(percentage) || percentage <= 0 || percentage > 100) {
+    showToast('批量赎回比例请输入0到100之间的有效数字');
+    return;
+  }
+  const selected = acc.holdings.filter(p => (st.lossSelectedMap && st.lossSelectedMap[p.code] !== undefined) ? st.lossSelectedMap[p.code] : true);
+  if (!selected.length) { showToast('请先勾选需要批量赎回的产品'); return; }
+  if (!st.lossRedeemAmt) st.lossRedeemAmt = {};
+  st.batchRedeemPercentage = percentage;
+  selected.forEach(p => { st.lossRedeemAmt[p.code] = calcRedeemByPercentage(p.size || 0, percentage); });
+  renderContent(acc, st);
+  showToast('已按' + percentage + '%计算' + selected.length + '只已选产品的赎回金额');
 }
 
 // 全赎（逐产品）：勾选该产品并带入其全部持仓金额（可二次修改）
